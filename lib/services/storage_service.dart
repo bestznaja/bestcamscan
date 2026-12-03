@@ -56,12 +56,14 @@ class StorageService {
     await file.writeAsString(metadata.toJsonString());
   }
 
-  /// Copies a newly scanned/picked image into managed app storage and applies the default filter.
+  /// Copies a newly scanned/picked image into managed app storage and applies default Pro settings.
   Future<ScanPage> importPageFromFile(
     String sourcePath, {
     ScanFilter defaultFilter = ScanFilter.magicColor,
-    bool autoCropA4 = true,
+    bool autoCrop = true,
     bool autoEdgeFill = true,
+    bool enhanceFadedText = true,
+    bool removeShadow = true,
   }) async {
     final imgDir = await _imagesDir();
     final pageId = _uuid.v4();
@@ -73,8 +75,10 @@ class StorageService {
       inputPath: origPath,
       outputPath: procPath,
       filter: defaultFilter,
-      autoCropA4: autoCropA4,
+      autoCrop: autoCrop,
       autoEdgeFill: autoEdgeFill,
+      enhanceFadedText: enhanceFadedText,
+      removeShadow: removeShadow,
     );
 
     return ScanPage(
@@ -82,8 +86,10 @@ class StorageService {
       originalPath: origPath,
       processedPath: procPath,
       filter: defaultFilter,
-      autoCropA4: autoCropA4,
+      autoCrop: autoCrop,
       autoEdgeFill: autoEdgeFill,
+      enhanceFadedText: enhanceFadedText,
+      removeShadow: removeShadow,
       createdAt: DateTime.now(),
     );
   }

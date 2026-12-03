@@ -8,13 +8,11 @@ import '../services/storage_service.dart';
 class PerspectiveCropScreen extends StatefulWidget {
   final String imagePath;
   final StorageService storageService;
-  final bool initialForceA4;
 
   const PerspectiveCropScreen({
     super.key,
     required this.imagePath,
     required this.storageService,
-    this.initialForceA4 = true,
   });
 
   @override
@@ -33,12 +31,10 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
   Size? _imageSize;
   int? _activeHandle;
   bool _isProcessing = false;
-  late bool _forceA4;
 
   @override
   void initState() {
     super.initState();
-    _forceA4 = widget.initialForceA4;
     _loadImageDimensions();
     _autoDetectCorners();
   }
@@ -85,7 +81,6 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
         inputPath: widget.imagePath,
         outputPath: outPath,
         normalizedCorners: _corners,
-        forceA4: _forceA4,
       );
       if (!mounted) return;
       Navigator.of(context).pop(resultPath);
@@ -119,28 +114,11 @@ class _PerspectiveCropScreenState extends State<PerspectiveCropScreen> {
         foregroundColor: Colors.white,
         title: const Text('ปรับมุมและตัดขอบเอกสาร'),
         actions: [
-          TextButton.icon(
-            onPressed: _isProcessing
-                ? null
-                : () => setState(() => _forceA4 = !_forceA4),
-            icon: Icon(
-              _forceA4 ? Icons.check_box : Icons.check_box_outline_blank,
-              size: 18,
-              color: _forceA4 ? const Color(0xFF19B596) : Colors.white60,
-            ),
-            label: Text(
-              'A4',
-              style: TextStyle(
-                color: _forceA4 ? const Color(0xFF19B596) : Colors.white60,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
           TextButton(
             onPressed: _isProcessing ? null : _selectFullPage,
             child: const Text(
               'เต็มหน้า',
-              style: TextStyle(color: Color(0xFF19B596)),
+              style: TextStyle(color: Color(0xFF22D3AA)),
             ),
           ),
         ],

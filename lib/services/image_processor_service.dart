@@ -6,20 +6,19 @@ import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import '../models/scan_document.dart';
 
-/// HD 200-DPI A4 dimensions (exact 1 : 1.4141 aspect ratio for crisp printing).
-const int kA4ShortSide = 1654;
-const int kA4LongSide = 2339;
-
 class _ProcessRequest {
   final String inputPath;
   final String outputPath;
   final ScanFilter filter;
   final double brightness;
   final double contrast;
+  final double sharpness;
   final int rotationQuarterTurns;
   final bool autoStraighten;
-  final bool autoCropA4;
+  final bool autoCrop;
   final bool autoEdgeFill;
+  final bool enhanceFadedText;
+  final bool removeShadow;
 
   const _ProcessRequest({
     required this.inputPath,
@@ -27,10 +26,13 @@ class _ProcessRequest {
     required this.filter,
     required this.brightness,
     required this.contrast,
+    required this.sharpness,
     required this.rotationQuarterTurns,
     required this.autoStraighten,
-    required this.autoCropA4,
+    required this.autoCrop,
     required this.autoEdgeFill,
+    required this.enhanceFadedText,
+    required this.removeShadow,
   });
 }
 
@@ -38,34 +40,37 @@ class _PerspectiveRequest {
   final String inputPath;
   final String outputPath;
   final List<List<double>> normalizedCorners; // [TL, TR, BR, BL] in 0..1
-  final bool forceA4;
   final bool autoEdgeFill;
 
   const _PerspectiveRequest({
     required this.inputPath,
     required this.outputPath,
     required this.normalizedCorners,
-    required this.forceA4,
     required this.autoEdgeFill,
   });
 }
 
 class ImageProcessorService {
-  /// Full CamScanner Pro-grade document pipeline running in a background isolate:
-  /// 1. Auto edge detection & perspective warp to HD A4 (200 DPI)
-  /// 2. Auto-deskew (straighten tilted pages)
-  /// 3. Smart edge & missing-corner fill (border shadow/desk cleanup)
-  /// 4. Flat-field shadow removal + white/black levels + unsharp mask (Magic Color / B&W)
+  /// Full bestcamscan v1.7.0 Pro document pipeline running in a background isolate:
+  /// 1. Straight Auto-Crop (normal photo orientation, generous padding)
+  /// 2. Auto-Deskew (gentle tilt straightening)
+  /// 3. Smart Edge & Missing-Corner Fill
+  /// 4. Dark Shadow Removal (high-precision flat-field illumination correction)
+  /// 5. 3 Distinct Modes: Magic Color (vibrant color + clean A4 white),
+  ///    Original, and Black & White (crisp high-contrast monochrome)
   static Future<String> processPage({
     required String inputPath,
     required String outputPath,
     required ScanFilter filter,
     double brightness = 0.0,
     double contrast = 1.0,
+    double sharpness = 1.2,
     int rotationQuarterTurns = 0,
     bool autoStraighten = true,
-    bool autoCropA4 = true,
+    bool autoCrop = true,
     bool autoEdgeFill = true,
+    bool enhanceFadedText = true,
+    bool removeShadow = true,
   }) async {
     return compute(
       _processInIsolate,
@@ -75,10 +80,13 @@ class ImageProcessorService {
         filter: filter,
         brightness: brightness,
         contrast: contrast,
+        sharpness: sharpness,
         rotationQuarterTurns: rotationQuarterTurns,
         autoStraighten: autoStraighten,
-        autoCropA4: autoCropA4,
+        autoCrop: autoCrop,
         autoEdgeFill: autoEdgeFill,
+        enhanceFadedText: enhanceFadedText,
+        removeShadow: removeShadow,
       ),
     );
   }
@@ -91,18 +99,16 @@ class ImageProcessorService {
   }
 
   /// Estimates the fine tilt/skew angle (in degrees, -16..+16) of a page.
-  /// Positive means the page is tilted clockwise and should be rotated by -angle.
   static Future<double> detectSkewAngle(String inputPath) async {
     return compute(_detectSkewAngleInIsolate, inputPath);
   }
 
-  /// Applies a 4-corner projective perspective warp (homography) in a background isolate.
-  /// When [forceA4] is true, warps directly to HD A4 proportions (1654x2339).
+  /// Applies a 4-corner projective perspective warp (homography) to the
+  /// natural proportions of the selected quadrilateral.
   static Future<String> applyPerspectiveCrop({
     required String inputPath,
     required String outputPath,
     required List<Offset> normalizedCorners, // TL, TR, BR, BL
-    bool forceA4 = true,
     bool autoEdgeFill = true,
   }) async {
     assert(normalizedCorners.length == 4);
@@ -114,13 +120,12 @@ class ImageProcessorService {
         normalizedCorners: normalizedCorners
             .map((o) => <double>[o.dx.clamp(0.0, 1.0), o.dy.clamp(0.0, 1.0)])
             .toList(),
-        forceA4: forceA4,
         autoEdgeFill: autoEdgeFill,
       ),
     );
   }
 
-  /// Generates a realistic synthetic sample document image for demo / emulator testing.
+  /// Generates a realistic synthetic sample document image for demo / testing.
   static Future<String> generateSampleDocumentImage(
     String outputPath, {
     required String titleText,
@@ -148,8 +153,8 @@ String _processInIsolate(_ProcessRequest req) {
   // Normalize orientation from EXIF
   image = img.bakeOrientation(image);
 
-  // Preserve high detail up to 2400px (HD 200-DPI class)
-  const maxDim = 2400;
+  // Preserve ultra-high detail up to 2800px so small Thai characters stay razor-sharp
+  const maxDim = 2800;
   if (image.width > maxDim || image.height > maxDim) {
     if (image.width >= image.height) {
       image = img.copyResize(image, width: maxDim);
@@ -158,11 +163,17 @@ String _processInIsolate(_ProcessRequest req) {
     }
   }
 
-  // Step 1: Automatic edge detection & perspective warp straight to HD A4
-  if (req.autoCropA4) {
-    final corners = _detectDocumentCornersInImage(image);
-    if (corners != null) {
-      image = _warpQuadImage(image, corners, forceA4: true);
+  // Step 1: Straight Auto-Crop (normal photo orientation, generous padding so all text is visible)
+  if (req.autoCrop) {
+    final rect = _detectDocumentRectInImage(image);
+    if (rect != null) {
+      image = img.copyCrop(
+        image,
+        x: rect[0],
+        y: rect[1],
+        width: rect[2],
+        height: rect[3],
+      );
     }
   }
 
@@ -172,112 +183,239 @@ String _processInIsolate(_ProcessRequest req) {
     image = img.copyRotate(image, angle: turns * 90);
   }
 
-  // Step 3: Auto-align & straighten residual tilt (deskew + paper-tone corner fill)
+  // Step 3: Gentle auto-align & straighten residual tilt (max +/-8 degrees)
   if (req.autoStraighten) {
     final skewDeg = _estimateSkewAngle(image);
-    if (skewDeg.abs() >= 0.6 && skewDeg.abs() <= 16.0) {
+    if (skewDeg.abs() >= 0.8 && skewDeg.abs() <= 8.0) {
       image = _rotateWithPaperFill(image, -skewDeg);
     }
   }
 
-  // Step 4: Normalize final page canvas to exact HD A4 proportions when autoCropA4 is on
-  if (req.autoCropA4) {
-    image = _fitToA4Canvas(image);
-  }
-
-  // Step 5: Smart Edge & Missing-Corner Fill (cleans dark desk strips, torn corners & shadows)
+  // Step 4: Smart Edge & Missing-Corner Fill (cleans dark desk strips & folded corners)
   if (req.autoEdgeFill) {
     image = _cleanAndFillDocumentEdges(image);
   }
 
-  // Step 6: CamScanner Pro-grade filters (Flat-Field Shadow Removal + Sharpness)
+  // Step 5: 3 Distinct Editing Modes (Magic Color, Original, Black & White)
   switch (req.filter) {
     case ScanFilter.original:
+      if (req.removeShadow) {
+        image = _applyDarkShadowRemoval(
+          image,
+          whitePoint: 250,
+          blackPoint: 6,
+        );
+      }
+      if (req.enhanceFadedText) {
+        image = _enhanceFadedTextCrisp(image);
+      }
       break;
+
     case ScanFilter.magicColor:
-      image = _applyProMagicColor(image);
-      break;
-    case ScanFilter.lighten:
-      image = _applyFlatFieldShadowRemoval(image, whitePoint: 238, blackPoint: 10);
-      image = img.adjustColor(
+      image = _applyCleanA4MagicColor(
         image,
-        brightness: 1.08,
-        contrast: 1.08,
-        gamma: 0.92,
+        enhanceFadedText: req.enhanceFadedText,
+        removeShadow: req.removeShadow,
       );
       break;
-    case ScanFilter.grayscale:
-      image = _applyFlatFieldShadowRemoval(image, whitePoint: 235, blackPoint: 18);
-      image = img.grayscale(image);
-      image = img.adjustColor(image, contrast: 1.18, brightness: 1.04);
-      break;
+
     case ScanFilter.blackAndWhite:
-      image = _applyFlatFieldShadowRemoval(image, whitePoint: 230, blackPoint: 24);
-      image = img.grayscale(image);
-      for (final pixel in image) {
-        final luma = pixel.r;
-        final val = luma > 186
-            ? 255
-            : (luma < 92 ? 0 : ((luma - 92) * 2.7).round().clamp(0, 255));
-        pixel
-          ..r = val
-          ..g = val
-          ..b = val;
-      }
+      image = _applyCleanA4BlackAndWhite(
+        image,
+        enhanceFadedText: req.enhanceFadedText,
+        removeShadow: req.removeShadow,
+      );
       break;
   }
 
-  // Step 7: Manual user fine-tuning sliders
+  // Step 6: Manual fine-tuning sliders (brightness, contrast, and extra sharpness)
   if (req.brightness.abs() > 0.01 || (req.contrast - 1.0).abs() > 0.01) {
     image = img.adjustColor(
       image,
-      brightness: (1.0 + req.brightness).clamp(0.4, 1.8),
+      brightness: (1.0 + req.brightness).clamp(0.4, 1.6),
       contrast: req.contrast.clamp(0.5, 2.0),
     );
   }
 
-  final outBytes = img.encodeJpg(image, quality: 92);
+  // User sharpness slider adjustment relative to baseline 1.2
+  final extraSharp = (req.sharpness - 1.2).clamp(0.0, 1.3);
+  if (extraSharp > 0.05) {
+    image = _applyUnsharpMask(image, amount: extraSharp * 1.1);
+  }
+
+  final outBytes = img.encodeJpg(image, quality: 95);
   File(req.outputPath).writeAsBytesSync(outBytes);
   return req.outputPath;
 }
 
-/// CamScanner Pro Magic Color:
-/// Flat-Field shadow removal + White/Black point levels + crisp text sharpening.
-img.Image _applyProMagicColor(img.Image src) {
-  var result = _applyFlatFieldShadowRemoval(
-    src,
-    whitePoint: 230,
-    blackPoint: 18,
-  );
-  // Subtle vibrancy boost for colored stamps/logos while keeping white paper spotless
-  result = img.adjustColor(result, saturation: 1.18, contrast: 1.06);
-  // Crisp text-edge unsharp mask convolution
-  result = img.convolution(
-    result,
-    filter: [
-      0, -1, 0,
-      -1, 6, -1,
-      0, -1, 0,
-    ],
-    div: 2,
-  );
+/// Magic Color (Vibrant Full-Color + Clean A4 White Paper + Zero Text Loss):
+/// - Removes dark shadows smoothly while keeping FULL RGB color (blue pens,
+///   red/purple stamps, highlights, photos, and logos pop vividly!)
+/// - Never erases interior text strokes or Thai tone marks
+/// - Smoothly brightens clean paper to spotless A4 white while keeping text sharp
+img.Image _applyCleanA4MagicColor(
+  img.Image src, {
+  required bool enhanceFadedText,
+  required bool removeShadow,
+}) {
+  var result = removeShadow
+      ? _applyDarkShadowRemoval(src, whitePoint: 246, blackPoint: 10)
+      : src.clone();
+
+  final inkGamma = enhanceFadedText ? 1.50 : 1.22;
+  const whiteCutoff = 234.0;
+
+  for (final pixel in result) {
+    final r = pixel.r.toInt();
+    final g = pixel.g.toInt();
+    final b = pixel.b.toInt();
+    final luma = (r * 299 + g * 587 + b * 114) / 1000.0;
+    final maxC = math.max(r, math.max(g, b));
+    final minC = math.min(r, math.min(g, b));
+    final chroma = maxC - minC;
+
+    if (luma >= whiteCutoff && chroma < 24) {
+      // Clean spotless A4 white paper
+      pixel
+        ..r = 255
+        ..g = 255
+        ..b = 255;
+    } else if (luma > 0) {
+      // Preserve FULL color ratio (R:G:B) while applying smooth luminance curve!
+      final norm = (luma / whiteCutoff).clamp(0.0, 1.0);
+      final targetLuma = math.pow(norm, inkGamma) * 255.0;
+      final scale = targetLuma / math.max(1.0, luma);
+      pixel
+        ..r = (r * scale).round().clamp(0, 255)
+        ..g = (g * scale).round().clamp(0, 255)
+        ..b = (b * scale).round().clamp(0, 255);
+    }
+  }
+
+  // Boost color vibrancy so colored ink, stamps, and highlights clearly stand out
+  result = img.adjustColor(result, saturation: 1.38, contrast: 1.06);
+  return _applyUnsharpMask(result, amount: enhanceFadedText ? 0.95 : 0.70);
+}
+
+/// Black & White (Crisp High-Contrast Monochrome Photocopy Look):
+/// - Clearly distinct from Magic Color: 100% pure monochrome
+/// - Removes dark shadows, snaps paper to pure 255 white, and deepens text to
+///   razor-sharp jet black (0) without erasing any characters or tone marks.
+img.Image _applyCleanA4BlackAndWhite(
+  img.Image src, {
+  required bool enhanceFadedText,
+  required bool removeShadow,
+}) {
+  var result = removeShadow
+      ? _applyDarkShadowRemoval(src, whitePoint: 242, blackPoint: 16)
+      : src.clone();
+
+  result = img.grayscale(result);
+  result = _applyUnsharpMask(result, amount: 1.15);
+
+  final inkGamma = enhanceFadedText ? 2.35 : 1.90;
+  const whiteCutoff = 212.0;
+  const blackFloor = 128.0;
+
+  for (final pixel in result) {
+    final luma = pixel.r.toDouble();
+    final int val;
+    if (luma >= whiteCutoff) {
+      val = 255;
+    } else if (luma <= blackFloor) {
+      val = 0;
+    } else {
+      final norm =
+          ((luma - blackFloor) / (whiteCutoff - blackFloor)).clamp(0.0, 1.0);
+      val = (math.pow(norm, inkGamma) * 255.0).round().clamp(0, 255);
+    }
+    pixel
+      ..r = val
+      ..g = val
+      ..b = val;
+  }
   return result;
 }
 
-/// Estimates a smooth local background illumination map via downscaled local
-/// maximum (morphological closing approximation) + Gaussian blur, then divides
-/// the image by the background map to erase uneven lighting & shadows.
-img.Image _applyFlatFieldShadowRemoval(
-  img.Image src, {
-  required int whitePoint,
-  required int blackPoint,
-}) {
+/// True Unsharp Mask (USM) for crisp, high-definition text edges without halos.
+img.Image _applyUnsharpMask(img.Image src, {required double amount}) {
+  if (amount <= 0.05) return src;
+  final blurred = img.gaussianBlur(src.clone(), radius: 1);
+  final w = src.width;
+  final h = src.height;
+  final out = img.Image(width: w, height: h);
+
+  const threshold = 6;
+
+  int sharpenChannel(int orig, int blur) {
+    final diff = orig - blur;
+    if (diff.abs() < threshold) return orig;
+    return (orig + diff * amount).round().clamp(0, 255);
+  }
+
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      final p = src.getPixel(x, y);
+      final b = blurred.getPixel(x, y);
+      out.setPixelRgb(
+        x,
+        y,
+        sharpenChannel(p.r.toInt(), b.r.toInt()),
+        sharpenChannel(p.g.toInt(), b.g.toInt()),
+        sharpenChannel(p.b.toInt(), b.b.toInt()),
+      );
+    }
+  }
+  return out;
+}
+
+/// Crisp non-bloating faded text enhancement for Original mode:
+/// Deepens faint ink relative to local paper illumination without thickening strokes.
+img.Image _enhanceFadedTextCrisp(img.Image src) {
+  final w = src.width;
+  final h = src.height;
+  final bgFull = _buildIlluminationMap(src);
+  final out = img.Image(width: w, height: h);
+
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      final p = src.getPixel(x, y);
+      final b = bgFull.getPixel(x, y);
+      final r = p.r.toInt();
+      final g = p.g.toInt();
+      final bl = p.b.toInt();
+      final pLuma = (r * 299 + g * 587 + bl * 114) / 1000.0;
+      final bLuma =
+          (b.r.toInt() * 299 + b.g.toInt() * 587 + b.b.toInt() * 114) / 1000.0;
+
+      final diff = bLuma - pLuma;
+      if (diff > 18) {
+        final strength = ((diff - 18) / 80.0).clamp(0.0, 1.0);
+        final factor = 1.0 - strength * 0.38;
+        out.setPixelRgb(
+          x,
+          y,
+          (r * factor).round().clamp(0, 255),
+          (g * factor).round().clamp(0, 255),
+          (bl * factor).round().clamp(0, 255),
+        );
+      } else {
+        out.setPixelRgb(x, y, r, g, bl);
+      }
+    }
+  }
+
+  return _applyUnsharpMask(out, amount: 0.65);
+}
+
+/// High-precision illumination map (140px wide, 7x7 local-max + radius-2 blur)
+/// that tracks sharp dark shadow boundaries (hands, phone, book folds) cleanly.
+img.Image _buildIlluminationMap(img.Image src) {
   final w = src.width;
   final h = src.height;
 
-  // Build coarse illumination map (~96px wide)
-  final smallW = math.min(96, math.max(24, w ~/ 16));
-  final smallH = math.max(24, (h * smallW / w).round());
+  final smallW = math.min(140, math.max(32, w ~/ 12));
+  final smallH = math.max(32, (h * smallW / w).round());
   final small = img.copyResize(
     src,
     width: smallW,
@@ -285,15 +423,15 @@ img.Image _applyFlatFieldShadowRemoval(
     interpolation: img.Interpolation.average,
   );
 
-  // Local 5x5 maximum filter removes dark text strokes, leaving pure paper illumination
+  // Local 7x7 maximum filter removes text strokes while closely tracking shadow edges
   final dilated = img.Image(width: smallW, height: smallH);
   for (int y = 0; y < smallH; y++) {
-    final y0 = math.max(0, y - 2);
-    final y1 = math.min(smallH - 1, y + 2);
+    final y0 = math.max(0, y - 3);
+    final y1 = math.min(smallH - 1, y + 3);
     for (int x = 0; x < smallW; x++) {
-      final x0 = math.max(0, x - 2);
-      final x1 = math.min(smallW - 1, x + 2);
-      int maxR = 60, maxG = 60, maxB = 60;
+      final x0 = math.max(0, x - 3);
+      final x1 = math.min(smallW - 1, x + 3);
+      int maxR = 35, maxG = 35, maxB = 35;
       for (int ny = y0; ny <= y1; ny++) {
         for (int nx = x0; nx <= x1; nx++) {
           final p = small.getPixel(nx, ny);
@@ -309,19 +447,32 @@ img.Image _applyFlatFieldShadowRemoval(
     }
   }
 
-  final smoothBg = img.gaussianBlur(dilated, radius: 4);
-  final bgFull = img.copyResize(
+  final smoothBg = img.gaussianBlur(dilated, radius: 2);
+  return img.copyResize(
     smoothBg,
     width: w,
     height: h,
     interpolation: img.Interpolation.linear,
   );
+}
+
+/// Dark Shadow Removal (Flat-Field Illumination Normalization):
+/// Divides every pixel by its local shadow illumination map so even heavy dark
+/// shadows (luma 60-120) lift smoothly back to clean white paper while text stays crisp.
+img.Image _applyDarkShadowRemoval(
+  img.Image src, {
+  required int whitePoint,
+  required int blackPoint,
+}) {
+  final w = src.width;
+  final h = src.height;
+  final bgFull = _buildIlluminationMap(src);
 
   final out = img.Image(width: w, height: h);
   final range = math.max(1, whitePoint - blackPoint).toDouble();
 
   int mapChannel(int val, int bg) {
-    final safeBg = math.max(60, bg);
+    final safeBg = math.max(35, bg);
     final normalized = (val * 255.0) / safeBg;
     final leveled = ((normalized - blackPoint) * 255.0) / range;
     return leveled.round().clamp(0, 255);
@@ -344,8 +495,7 @@ img.Image _applyFlatFieldShadowRemoval(
 }
 
 /// Smart Edge & Corner Fill:
-/// Cleans dark desk slivers, scan shadows, and folded/missing corner triangles
-/// along the outer margin of the page and fills them seamlessly with paper tone.
+/// Cleans dark desk slivers, scan shadows, and folded/missing corner triangles.
 img.Image _cleanAndFillDocumentEdges(img.Image src) {
   final w = src.width;
   final h = src.height;
@@ -368,7 +518,6 @@ img.Image _cleanAndFillDocumentEdges(img.Image src) {
     return luma < darkThreshold;
   }
 
-  // Sweep inward from top & bottom edges while continuous dark border exists
   for (int x = 0; x < w; x++) {
     for (int y = 0; y < borderY; y++) {
       if (isDarkEdgeArtifact(x, y)) {
@@ -386,7 +535,6 @@ img.Image _cleanAndFillDocumentEdges(img.Image src) {
     }
   }
 
-  // Sweep inward from left & right edges while continuous dark border exists
   for (int y = 0; y < h; y++) {
     for (int x = 0; x < borderX; x++) {
       if (isDarkEdgeArtifact(x, y)) {
@@ -404,7 +552,6 @@ img.Image _cleanAndFillDocumentEdges(img.Image src) {
     }
   }
 
-  // Clean dark folded/missing corner triangles in all 4 corners
   void cleanCorner(int startX, int startY, int dx, int dy) {
     for (int iy = 0; iy < cornerSpan; iy++) {
       final maxIx = cornerSpan - iy;
@@ -428,49 +575,6 @@ img.Image _cleanAndFillDocumentEdges(img.Image src) {
   return out;
 }
 
-/// Ensures [src] has exact HD A4 dimensions (1654x2339 portrait or 2339x1654 landscape).
-img.Image _fitToA4Canvas(img.Image src) {
-  final isLandscape = src.width > src.height;
-  final targetW = isLandscape ? kA4LongSide : kA4ShortSide;
-  final targetH = isLandscape ? kA4ShortSide : kA4LongSide;
-
-  if (src.width == targetW && src.height == targetH) {
-    return src;
-  }
-
-  final srcRatio = src.width / src.height;
-  final targetRatio = targetW / targetH;
-  final ratioDiff = ((srcRatio - targetRatio) / targetRatio).abs();
-
-  if (ratioDiff <= 0.03) {
-    return img.copyResize(
-      src,
-      width: targetW,
-      height: targetH,
-      interpolation: img.Interpolation.linear,
-    );
-  }
-
-  final scale = math.min(targetW / src.width, targetH / src.height);
-  final fitW = (src.width * scale).round().clamp(1, targetW);
-  final fitH = (src.height * scale).round().clamp(1, targetH);
-  final resized = img.copyResize(
-    src,
-    width: fitW,
-    height: fitH,
-    interpolation: img.Interpolation.linear,
-  );
-
-  final bg = _estimatePaperBorderColor(src);
-  final canvas = img.Image(width: targetW, height: targetH);
-  img.fill(canvas, color: img.ColorRgb8(bg[0], bg[1], bg[2]));
-
-  final offsetX = (targetW - fitW) ~/ 2;
-  final offsetY = (targetH - fitH) ~/ 2;
-  img.compositeImage(canvas, resized, dstX: offsetX, dstY: offsetY);
-  return canvas;
-}
-
 List<int> _estimatePaperBorderColor(img.Image src) {
   final w = src.width;
   final h = src.height;
@@ -478,7 +582,6 @@ List<int> _estimatePaperBorderColor(img.Image src) {
   final stepY = math.max(1, h ~/ 30);
   final stepX = math.max(1, w ~/ 30);
 
-  // Sample bright paper pixels from interior margin ring
   for (int y = (h * 0.08).round(); y < (h * 0.92).round(); y += stepY) {
     for (final x in [(w * 0.08).round(), (w * 0.92).round()]) {
       final p = src.getPixel(x, y);
@@ -502,7 +605,7 @@ List<int> _estimatePaperBorderColor(img.Image src) {
     }
   }
 
-  if (count == 0) return const [250, 250, 250];
+  if (count == 0) return const [242, 242, 242];
   return [rSum ~/ count, gSum ~/ count, bSum ~/ count];
 }
 
@@ -514,8 +617,6 @@ double _detectSkewAngleInIsolate(String inputPath) {
   return _estimateSkewAngle(image);
 }
 
-/// Estimates document tilt angle in degrees (-16..+16) by maximizing horizontal
-/// projection profile variance on an edge/text feature map.
 double _estimateSkewAngle(img.Image src) {
   final small = src.width > 240 ? img.copyResize(src, width: 240) : src.clone();
   final w = small.width;
@@ -583,7 +684,7 @@ double _estimateSkewAngle(img.Image src) {
   double bestScore = scoreAngle(0.0);
   final zeroScore = bestScore;
 
-  for (double a = -16.0; a <= 16.0; a += 1.0) {
+  for (double a = -8.0; a <= 8.0; a += 1.0) {
     final s = scoreAngle(a);
     if (s > bestScore) {
       bestScore = s;
@@ -600,11 +701,11 @@ double _estimateSkewAngle(img.Image src) {
     }
   }
 
-  if (bestScore < zeroScore * 1.04) {
+  if (bestScore < zeroScore * 1.08) {
     return 0.0;
   }
 
-  return bestAngle;
+  return bestAngle.clamp(-8.0, 8.0);
 }
 
 img.Image _rotateWithPaperFill(img.Image src, double angleDeg) {
@@ -659,9 +760,10 @@ img.Image _rotateWithPaperFill(img.Image src, double angleDeg) {
   return dst;
 }
 
-/// Automatically detects normalized 4 corners [TL, TR, BR, BL] of a document
-/// sheet using border-background modeling + largest connected component BFS.
-List<List<double>>? _detectDocumentCornersInImage(img.Image src) {
+/// Detects a clean, axis-aligned bounding rectangle `[x, y, width, height]`
+/// around the main document sheet with 3% safety padding so all text stays
+/// visible and the photo's normal orientation is preserved.
+List<int>? _detectDocumentRectInImage(img.Image src) {
   final small = src.width > 240 ? img.copyResize(src, width: 240) : src;
   final w = small.width;
   final h = small.height;
@@ -720,8 +822,8 @@ List<List<double>>? _detectDocumentCornersInImage(img.Image src) {
       final db = b - bgB;
       final colorDistSq = dr * dr + dg * dg + db * db;
 
-      final brighterThanBg = (luma - bgLuma) > 24 && luma > 115;
-      final distinctPaper = colorDistSq > 2600 && luma > 128 && chroma < 68;
+      final brighterThanBg = (luma - bgLuma) > 22 && luma > 110;
+      final distinctPaper = colorDistSq > 2400 && luma > 125 && chroma < 72;
 
       if (brighterThanBg || distinctPaper) {
         mask[y * w + x] = true;
@@ -748,33 +850,21 @@ List<List<double>>? _detectDocumentCornersInImage(img.Image src) {
         final cx = curr % w;
         final cy = curr ~/ w;
 
-        if (cx + 1 < w - 1) {
-          final n = curr + 1;
-          if (mask[n] && !visited[n]) {
-            visited[n] = true;
-            queue.add(n);
-          }
+        if (cx + 1 < w - 1 && mask[curr + 1] && !visited[curr + 1]) {
+          visited[curr + 1] = true;
+          queue.add(curr + 1);
         }
-        if (cx - 1 > 0) {
-          final n = curr - 1;
-          if (mask[n] && !visited[n]) {
-            visited[n] = true;
-            queue.add(n);
-          }
+        if (cx - 1 > 0 && mask[curr - 1] && !visited[curr - 1]) {
+          visited[curr - 1] = true;
+          queue.add(curr - 1);
         }
-        if (cy + 1 < h - 1) {
-          final n = curr + w;
-          if (mask[n] && !visited[n]) {
-            visited[n] = true;
-            queue.add(n);
-          }
+        if (cy + 1 < h - 1 && mask[curr + w] && !visited[curr + w]) {
+          visited[curr + w] = true;
+          queue.add(curr + w);
         }
-        if (cy - 1 > 0) {
-          final n = curr - w;
-          if (mask[n] && !visited[n]) {
-            visited[n] = true;
-            queue.add(n);
-          }
+        if (cy - 1 > 0 && mask[curr - w] && !visited[curr - w]) {
+          visited[curr - w] = true;
+          queue.add(curr - w);
         }
       }
 
@@ -790,63 +880,57 @@ List<List<double>>? _detectDocumentCornersInImage(img.Image src) {
     return null;
   }
 
-  int bestTLVal = 1 << 30;
-  int bestTRVal = -(1 << 30);
-  int bestBRVal = -(1 << 30);
-  int bestBLVal = 1 << 30;
-  List<int> tl = [0, 0];
-  List<int> tr = [w - 1, 0];
-  List<int> br = [w - 1, h - 1];
-  List<int> bl = [0, h - 1];
-
+  int minX = w - 1, maxX = 0, minY = h - 1, maxY = 0;
   for (final idx in bestComp) {
     final x = idx % w;
     final y = idx ~/ w;
-    final sum = x + y;
-    final diff = x - y;
-    if (sum < bestTLVal) {
-      bestTLVal = sum;
-      tl = [x, y];
-    }
-    if (diff > bestTRVal) {
-      bestTRVal = diff;
-      tr = [x, y];
-    }
-    if (sum > bestBRVal) {
-      bestBRVal = sum;
-      br = [x, y];
-    }
-    if (diff < bestBLVal) {
-      bestBLVal = diff;
-      bl = [x, y];
-    }
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
   }
 
-  final quadArea = 0.5 *
-      ((tl[0] * tr[1] - tr[0] * tl[1]) +
-              (tr[0] * br[1] - br[0] * tr[1]) +
-              (br[0] * bl[1] - bl[0] * br[1]) +
-              (bl[0] * tl[1] - tl[0] * bl[1]))
-          .abs();
+  // Add 3% safety margin around all sides so no text near edges is ever clipped
+  final padX = (w * 0.03).round();
+  final padY = (h * 0.03).round();
+  minX = math.max(0, minX - padX);
+  minY = math.max(0, minY - padY);
+  maxX = math.min(w - 1, maxX + padX);
+  maxY = math.min(h - 1, maxY + padY);
 
-  if (quadArea < totalPixels * 0.14 || quadArea > totalPixels * 0.95) {
+  final normX0 = minX / w;
+  final normY0 = minY / h;
+  final normX1 = maxX / w;
+  final normY1 = maxY / h;
+
+  if ((normX1 - normX0) < 0.25 || (normY1 - normY0) < 0.25) {
     return null;
   }
 
-  double segDist(List<int> a, List<int> b) =>
-      math.sqrt(math.pow(a[0] - b[0], 2) + math.pow(a[1] - b[1], 2));
-  if (segDist(tl, tr) < w * 0.25 ||
-      segDist(bl, br) < w * 0.25 ||
-      segDist(tl, bl) < h * 0.25 ||
-      segDist(tr, br) < h * 0.25) {
-    return null;
-  }
+  final cropX = (normX0 * src.width).round().clamp(0, src.width - 2);
+  final cropY = (normY0 * src.height).round().clamp(0, src.height - 2);
+  final cropW =
+      ((normX1 - normX0) * src.width).round().clamp(10, src.width - cropX);
+  final cropH =
+      ((normY1 - normY0) * src.height).round().clamp(10, src.height - cropY);
 
+  return [cropX, cropY, cropW, cropH];
+}
+
+/// Automatically detects normalized 4 corners [TL, TR, BR, BL] as a straight,
+/// padded rectangle framing the entire document sheet.
+List<List<double>>? _detectDocumentCornersInImage(img.Image src) {
+  final rect = _detectDocumentRectInImage(src);
+  if (rect == null) return null;
+  final x0 = (rect[0] / src.width).clamp(0.0, 1.0);
+  final y0 = (rect[1] / src.height).clamp(0.0, 1.0);
+  final x1 = ((rect[0] + rect[2]) / src.width).clamp(0.0, 1.0);
+  final y1 = ((rect[1] + rect[3]) / src.height).clamp(0.0, 1.0);
   return [
-    [(tl[0] / w).clamp(0.0, 1.0), (tl[1] / h).clamp(0.0, 1.0)],
-    [(tr[0] / w).clamp(0.0, 1.0), (tr[1] / h).clamp(0.0, 1.0)],
-    [(br[0] / w).clamp(0.0, 1.0), (br[1] / h).clamp(0.0, 1.0)],
-    [(bl[0] / w).clamp(0.0, 1.0), (bl[1] / h).clamp(0.0, 1.0)],
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
   ];
 }
 
@@ -866,11 +950,11 @@ List<List<double>> _detectCornersInIsolate(String inputPath) {
   return _detectDocumentCornersInImage(src) ?? fallback;
 }
 
+/// Perspective-warps [normalizedCorners] into the document's natural aspect ratio.
 img.Image _warpQuadImage(
   img.Image src,
-  List<List<double>> normalizedCorners, {
-  required bool forceA4,
-}) {
+  List<List<double>> normalizedCorners,
+) {
   final w = src.width.toDouble();
   final h = src.height.toDouble();
 
@@ -885,16 +969,8 @@ img.Image _warpQuadImage(
   final rawW = math.max(dist(tl, tr), dist(bl, br));
   final rawH = math.max(dist(tl, bl), dist(tr, br));
 
-  final int outW;
-  final int outH;
-  if (forceA4) {
-    final isLandscape = rawW > rawH;
-    outW = isLandscape ? kA4LongSide : kA4ShortSide;
-    outH = isLandscape ? kA4ShortSide : kA4LongSide;
-  } else {
-    outW = rawW.round().clamp(100, 2200);
-    outH = rawH.round().clamp(100, 2600);
-  }
+  final outW = rawW.round().clamp(120, 2200);
+  final outH = rawH.round().clamp(120, 2600);
 
   final dstPts = <List<double>>[
     [0, 0],
@@ -958,15 +1034,11 @@ String _perspectiveWarpInIsolate(_PerspectiveRequest req) {
   }
   src = img.bakeOrientation(src);
 
-  var dst = _warpQuadImage(
-    src,
-    req.normalizedCorners,
-    forceA4: req.forceA4,
-  );
+  var dst = _warpQuadImage(src, req.normalizedCorners);
   if (req.autoEdgeFill) {
     dst = _cleanAndFillDocumentEdges(dst);
   }
-  File(req.outputPath).writeAsBytesSync(img.encodeJpg(dst, quality: 92));
+  File(req.outputPath).writeAsBytesSync(img.encodeJpg(dst, quality: 93));
   return req.outputPath;
 }
 
@@ -1028,7 +1100,7 @@ String _generateSampleInIsolate(Map<String, dynamic> args) {
   final pageNumber = args['pageNumber'] as int;
 
   final canvas = img.Image(width: 900, height: 1272);
-  img.fill(canvas, color: img.ColorRgb8(246, 245, 240));
+  img.fill(canvas, color: img.ColorRgb8(242, 241, 236));
 
   img.drawRect(
     canvas,
@@ -1036,7 +1108,7 @@ String _generateSampleInIsolate(Map<String, dynamic> args) {
     y1: 44,
     x2: 856,
     y2: 1228,
-    color: img.ColorRgb8(210, 215, 220),
+    color: img.ColorRgb8(205, 210, 215),
     thickness: 2,
   );
 
@@ -1051,7 +1123,7 @@ String _generateSampleInIsolate(Map<String, dynamic> args) {
 
   img.drawString(
     canvas,
-    'BESTCAMSCAN PRO - HD DOCUMENT',
+    'BESTCAMSCAN PRO v1.3 - HD SCAN',
     font: img.arial24,
     x: 100,
     y: 108,
@@ -1080,12 +1152,12 @@ String _generateSampleInIsolate(Map<String, dynamic> args) {
   final lines = [
     'Invoice No: BCS-2026-00$pageNumber',
     'Date: 02 Dec 2026',
-    'Developer: Tanaphot B. (v1.2.0)',
+    'Developer: Tanaphot B. (v1.3.0)',
     '',
-    '1. HD 200-DPI A4 Auto Edge & Perspective Warp',
-    '2. Flat-Field Shadow Removal & Crisp Sharpening',
-    '3. Smart Missing-Corner & Edge Fill Cleanup',
-    '4. Auto-Deskew Straightening & Dark Pro UI',
+    '1. Smart Auto-Crop (Natural Document Size)',
+    '2. Faded & Broken Text Stroke Restoration',
+    '3. Lower Glare + Ultra-Sharp Unsharp Mask',
+    '4. 9 Pro Image Editing Modes & Dark UI',
     '5. Multi-Page PDF Export & On-Device OCR',
     '',
     'Total Amount: THB 1,450.00',

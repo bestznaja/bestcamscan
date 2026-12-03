@@ -1,26 +1,20 @@
 import 'dart:convert';
 
 enum ScanFilter {
-  original,
   magicColor,
-  lighten,
+  original,
   blackAndWhite,
-  grayscale,
 }
 
 extension ScanFilterExtension on ScanFilter {
   String get label {
     switch (this) {
-      case ScanFilter.original:
-        return 'ต้นฉบับ';
       case ScanFilter.magicColor:
         return 'Magic Color';
-      case ScanFilter.lighten:
-        return 'เพิ่มแสง';
+      case ScanFilter.original:
+        return 'ต้นฉบับ';
       case ScanFilter.blackAndWhite:
         return 'ขาว-ดำ';
-      case ScanFilter.grayscale:
-        return 'โทนเทา';
     }
   }
 }
@@ -30,12 +24,15 @@ class ScanPage {
   final String originalPath;
   final String processedPath;
   final ScanFilter filter;
-  final double brightness; // -0.5 to 0.5
+  final double brightness; // -0.5 to 0.4
   final double contrast; // 0.5 to 2.0
+  final double sharpness; // 0.0 to 2.5
   final int rotationQuarterTurns; // 0, 1, 2, 3
   final bool autoStraighten;
-  final bool autoCropA4;
+  final bool autoCrop;
   final bool autoEdgeFill;
+  final bool enhanceFadedText;
+  final bool removeShadow;
   final String? ocrText;
   final DateTime createdAt;
 
@@ -46,10 +43,13 @@ class ScanPage {
     this.filter = ScanFilter.magicColor,
     this.brightness = 0.0,
     this.contrast = 1.0,
+    this.sharpness = 1.2,
     this.rotationQuarterTurns = 0,
     this.autoStraighten = true,
-    this.autoCropA4 = true,
+    this.autoCrop = true,
     this.autoEdgeFill = true,
+    this.enhanceFadedText = true,
+    this.removeShadow = true,
     this.ocrText,
     required this.createdAt,
   });
@@ -61,10 +61,13 @@ class ScanPage {
     ScanFilter? filter,
     double? brightness,
     double? contrast,
+    double? sharpness,
     int? rotationQuarterTurns,
     bool? autoStraighten,
-    bool? autoCropA4,
+    bool? autoCrop,
     bool? autoEdgeFill,
+    bool? enhanceFadedText,
+    bool? removeShadow,
     String? ocrText,
     DateTime? createdAt,
   }) {
@@ -75,10 +78,13 @@ class ScanPage {
       filter: filter ?? this.filter,
       brightness: brightness ?? this.brightness,
       contrast: contrast ?? this.contrast,
+      sharpness: sharpness ?? this.sharpness,
       rotationQuarterTurns: rotationQuarterTurns ?? this.rotationQuarterTurns,
       autoStraighten: autoStraighten ?? this.autoStraighten,
-      autoCropA4: autoCropA4 ?? this.autoCropA4,
+      autoCrop: autoCrop ?? this.autoCrop,
       autoEdgeFill: autoEdgeFill ?? this.autoEdgeFill,
+      enhanceFadedText: enhanceFadedText ?? this.enhanceFadedText,
+      removeShadow: removeShadow ?? this.removeShadow,
       ocrText: ocrText ?? this.ocrText,
       createdAt: createdAt ?? this.createdAt,
     );
@@ -91,10 +97,13 @@ class ScanPage {
         'filter': filter.name,
         'brightness': brightness,
         'contrast': contrast,
+        'sharpness': sharpness,
         'rotationQuarterTurns': rotationQuarterTurns,
         'autoStraighten': autoStraighten,
-        'autoCropA4': autoCropA4,
+        'autoCrop': autoCrop,
         'autoEdgeFill': autoEdgeFill,
+        'enhanceFadedText': enhanceFadedText,
+        'removeShadow': removeShadow,
         'ocrText': ocrText,
         'createdAt': createdAt.toIso8601String(),
       };
@@ -106,14 +115,17 @@ class ScanPage {
       processedPath: json['processedPath'] as String,
       filter: ScanFilter.values.firstWhere(
         (e) => e.name == json['filter'],
-        orElse: () => ScanFilter.original,
+        orElse: () => ScanFilter.magicColor,
       ),
       brightness: (json['brightness'] as num?)?.toDouble() ?? 0.0,
       contrast: (json['contrast'] as num?)?.toDouble() ?? 1.0,
+      sharpness: (json['sharpness'] as num?)?.toDouble() ?? 1.2,
       rotationQuarterTurns: (json['rotationQuarterTurns'] as num?)?.toInt() ?? 0,
       autoStraighten: json['autoStraighten'] as bool? ?? true,
-      autoCropA4: json['autoCropA4'] as bool? ?? true,
+      autoCrop: json['autoCrop'] as bool? ?? true,
       autoEdgeFill: json['autoEdgeFill'] as bool? ?? true,
+      enhanceFadedText: json['enhanceFadedText'] as bool? ?? true,
+      removeShadow: json['removeShadow'] as bool? ?? true,
       ocrText: json['ocrText'] as String?,
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
@@ -223,21 +235,27 @@ class ScanFolder {
 class AppMetadata {
   final List<ScanDocument> documents;
   final List<ScanFolder> folders;
-  final bool autoCropA4Enabled;
+  final bool autoCropEnabled;
   final bool autoEdgeFillEnabled;
+  final bool enhanceFadedTextEnabled;
+  final bool removeShadowEnabled;
 
   const AppMetadata({
     required this.documents,
     required this.folders,
-    this.autoCropA4Enabled = true,
+    this.autoCropEnabled = true,
     this.autoEdgeFillEnabled = true,
+    this.enhanceFadedTextEnabled = true,
+    this.removeShadowEnabled = true,
   });
 
   String toJsonString() => jsonEncode({
         'documents': documents.map((d) => d.toJson()).toList(),
         'folders': folders.map((f) => f.toJson()).toList(),
-        'autoCropA4Enabled': autoCropA4Enabled,
+        'autoCropEnabled': autoCropEnabled,
         'autoEdgeFillEnabled': autoEdgeFillEnabled,
+        'enhanceFadedTextEnabled': enhanceFadedTextEnabled,
+        'removeShadowEnabled': removeShadowEnabled,
       });
 
   factory AppMetadata.fromJsonString(String raw) {
@@ -251,8 +269,11 @@ class AppMetadata {
     return AppMetadata(
       documents: docs,
       folders: folders.isEmpty ? ScanFolder.defaultFolders() : folders,
-      autoCropA4Enabled: decoded['autoCropA4Enabled'] as bool? ?? true,
+      autoCropEnabled: decoded['autoCropEnabled'] as bool? ?? true,
       autoEdgeFillEnabled: decoded['autoEdgeFillEnabled'] as bool? ?? true,
+      enhanceFadedTextEnabled:
+          decoded['enhanceFadedTextEnabled'] as bool? ?? true,
+      removeShadowEnabled: decoded['removeShadowEnabled'] as bool? ?? true,
     );
   }
 }

@@ -25,10 +25,13 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
   late ScanFilter _filter;
   late double _brightness;
   late double _contrast;
+  late double _sharpness;
   late int _rotationQuarterTurns;
   late bool _autoStraighten;
-  late bool _autoCropA4;
+  late bool _autoCrop;
   late bool _autoEdgeFill;
+  late bool _enhanceFadedText;
+  late bool _removeShadow;
   bool _isProcessing = false;
   bool _showAdjustSliders = false;
   int _imageVersion = 0;
@@ -41,10 +44,13 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
     _filter = widget.page.filter;
     _brightness = widget.page.brightness;
     _contrast = widget.page.contrast;
+    _sharpness = widget.page.sharpness;
     _rotationQuarterTurns = widget.page.rotationQuarterTurns;
     _autoStraighten = widget.page.autoStraighten;
-    _autoCropA4 = widget.page.autoCropA4;
+    _autoCrop = widget.page.autoCrop;
     _autoEdgeFill = widget.page.autoEdgeFill;
+    _enhanceFadedText = widget.page.enhanceFadedText;
+    _removeShadow = widget.page.removeShadow;
   }
 
   Future<void> _reprocess() async {
@@ -58,10 +64,13 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
         filter: _filter,
         brightness: _brightness,
         contrast: _contrast,
+        sharpness: _sharpness,
         rotationQuarterTurns: _rotationQuarterTurns,
         autoStraighten: _autoStraighten,
-        autoCropA4: _autoCropA4,
+        autoCrop: _autoCrop,
         autoEdgeFill: _autoEdgeFill,
+        enhanceFadedText: _enhanceFadedText,
+        removeShadow: _removeShadow,
       );
       if (!mounted) return;
       setState(() {
@@ -84,12 +93,12 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
         builder: (_) => PerspectiveCropScreen(
           imagePath: _workingOriginalPath,
           storageService: widget.storageService,
-          initialForceA4: _autoCropA4,
         ),
       ),
     );
     if (croppedPath != null && mounted) {
       _workingOriginalPath = croppedPath;
+      _autoCrop = false;
       await _reprocess();
     }
   }
@@ -105,13 +114,23 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
     _reprocess();
   }
 
-  void _toggleAutoCropA4() {
-    setState(() => _autoCropA4 = !_autoCropA4);
+  void _toggleAutoCrop() {
+    setState(() => _autoCrop = !_autoCrop);
     _reprocess();
   }
 
   void _toggleAutoEdgeFill() {
     setState(() => _autoEdgeFill = !_autoEdgeFill);
+    _reprocess();
+  }
+
+  void _toggleEnhanceFadedText() {
+    setState(() => _enhanceFadedText = !_enhanceFadedText);
+    _reprocess();
+  }
+
+  void _toggleRemoveShadow() {
+    setState(() => _removeShadow = !_removeShadow);
     _reprocess();
   }
 
@@ -122,10 +141,13 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
       filter: _filter,
       brightness: _brightness,
       contrast: _contrast,
+      sharpness: _sharpness,
       rotationQuarterTurns: _rotationQuarterTurns,
       autoStraighten: _autoStraighten,
-      autoCropA4: _autoCropA4,
+      autoCrop: _autoCrop,
       autoEdgeFill: _autoEdgeFill,
+      enhanceFadedText: _enhanceFadedText,
+      removeShadow: _removeShadow,
     );
     Navigator.of(context).pop(updated);
   }
@@ -133,7 +155,7 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: const Color(0xFF0B1120),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
@@ -175,8 +197,9 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
                       vertical: 14,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.72),
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.88),
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFF243247)),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
@@ -186,12 +209,12 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
                           height: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Color(0xFF19B596),
+                            color: Color(0xFF22D3AA),
                           ),
                         ),
                         SizedBox(width: 12),
                         Text(
-                          'กำลังปรับภาพ...',
+                          'กำลังปรับแต่งภาพ...',
                           style: TextStyle(color: Colors.white),
                         ),
                       ],
@@ -201,125 +224,106 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
             ),
           ),
 
-          // Fine-tune brightness & contrast sliders
+          // Fine-tune brightness, contrast, and sharpness sliders
           if (_showAdjustSliders)
             Container(
-              color: const Color(0xFF1E293B),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              color: const Color(0xFF131C2E),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Column(
                 children: [
-                  Row(
-                    children: [
-                      const SizedBox(
-                        width: 78,
-                        child: Text(
-                          'ความสว่าง',
-                          style: TextStyle(color: Colors.white70, fontSize: 12),
-                        ),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: _brightness,
-                          min: -0.4,
-                          max: 0.4,
-                          activeColor: const Color(0xFF19B596),
-                          onChanged: (v) => setState(() => _brightness = v),
-                          onChangeEnd: (_) => _reprocess(),
-                        ),
-                      ),
-                    ],
+                  _AdjustSliderRow(
+                    label: 'ความสว่าง',
+                    value: _brightness,
+                    min: -0.5,
+                    max: 0.4,
+                    onChanged: (v) => setState(() => _brightness = v),
+                    onChangeEnd: (_) => _reprocess(),
                   ),
-                  Row(
-                    children: [
-                      const SizedBox(
-                        width: 78,
-                        child: Text(
-                          'คอนทราสต์',
-                          style: TextStyle(color: Colors.white70, fontSize: 12),
-                        ),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: _contrast,
-                          min: 0.6,
-                          max: 1.8,
-                          activeColor: const Color(0xFF19B596),
-                          onChanged: (v) => setState(() => _contrast = v),
-                          onChangeEnd: (_) => _reprocess(),
-                        ),
-                      ),
-                    ],
+                  _AdjustSliderRow(
+                    label: 'คอนทราสต์',
+                    value: _contrast,
+                    min: 0.6,
+                    max: 1.9,
+                    onChanged: (v) => setState(() => _contrast = v),
+                    onChangeEnd: (_) => _reprocess(),
+                  ),
+                  _AdjustSliderRow(
+                    label: 'ความคมชัด',
+                    value: _sharpness,
+                    min: 0.0,
+                    max: 2.5,
+                    onChanged: (v) => setState(() => _sharpness = v),
+                    onChangeEnd: (_) => _reprocess(),
                   ),
                 ],
               ),
             ),
 
-          // Filter selector strip (CamScanner style)
+          // 3 Clean Editing Modes: Magic Color, Original, Black & White
           Container(
-            color: const Color(0xFF1E293B),
-            padding: const EdgeInsets.only(top: 12, bottom: 8),
-            child: SizedBox(
-              height: 76,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: ScanFilter.values.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (context, index) {
-                  final f = ScanFilter.values[index];
-                  final selected = f == _filter;
-                  return GestureDetector(
-                    onTap: _isProcessing
-                        ? null
-                        : () {
-                            setState(() => _filter = f);
-                            _reprocess();
-                          },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 82,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? const Color(0xFF19B596).withValues(alpha: 0.22)
-                            : const Color(0xFF0F172A),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
+            color: const Color(0xFF131C2E),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(
+              children: ScanFilter.values.map((f) {
+                final selected = f == _filter;
+                return Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: GestureDetector(
+                      onTap: _isProcessing
+                          ? null
+                          : () {
+                              setState(() => _filter = f);
+                              _reprocess();
+                            },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        height: 70,
+                        decoration: BoxDecoration(
                           color: selected
-                              ? const Color(0xFF19B596)
-                              : Colors.white12,
-                          width: selected ? 2 : 1,
+                              ? const Color(0xFF19B596).withValues(alpha: 0.22)
+                              : const Color(0xFF0B1120),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: selected
+                                ? const Color(0xFF22D3AA)
+                                : const Color(0xFF243247),
+                            width: selected ? 2 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              _filterIcon(f),
+                              color: selected
+                                  ? const Color(0xFF22D3AA)
+                                  : const Color(0xFF94A3B8),
+                              size: 22,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              f.label,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: selected
+                                    ? const Color(0xFF22D3AA)
+                                    : const Color(0xFFCBD5E1),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            _filterIcon(f),
-                            color: selected
-                                ? const Color(0xFF19B596)
-                                : Colors.white70,
-                            size: 22,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            f.label,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: selected
-                                  ? const Color(0xFF19B596)
-                                  : Colors.white70,
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              }).toList(),
             ),
           ),
 
@@ -333,13 +337,24 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     _BottomToolBtn(
+                      icon: Icons.wb_sunny_rounded,
+                      label: 'ลบเงาดำ',
+                      active: _removeShadow,
+                      onTap: _isProcessing ? null : _toggleRemoveShadow,
+                    ),
+                    _BottomToolBtn(
                       icon: Icons.crop_free_rounded,
-                      label: 'จับขอบ A4',
-                      active: _autoCropA4,
-                      onTap: _isProcessing ? null : _toggleAutoCropA4,
+                      label: 'ครอปอัตโนมัติ',
+                      active: _autoCrop,
+                      onTap: _isProcessing ? null : _toggleAutoCrop,
+                    ),
+                    _BottomToolBtn(
+                      icon: Icons.font_download_rounded,
+                      label: 'ซ่อมตัวอักษร',
+                      active: _enhanceFadedText,
+                      onTap: _isProcessing ? null : _toggleEnhanceFadedText,
                     ),
                     _BottomToolBtn(
                       icon: Icons.auto_fix_normal_rounded,
@@ -370,7 +385,7 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
                     ),
                     _BottomToolBtn(
                       icon: Icons.tune_rounded,
-                      label: 'ปรับแสง',
+                      label: 'ปรับแสง/คม',
                       active: _showAdjustSliders,
                       onTap: () => setState(
                         () => _showAdjustSliders = !_showAdjustSliders,
@@ -388,17 +403,56 @@ class _DocumentEditorScreenState extends State<DocumentEditorScreen> {
 
   IconData _filterIcon(ScanFilter f) {
     switch (f) {
+      case ScanFilter.magicColor:
+        return Icons.auto_awesome_rounded;
       case ScanFilter.original:
         return Icons.image_outlined;
-      case ScanFilter.magicColor:
-        return Icons.auto_fix_high_rounded;
-      case ScanFilter.lighten:
-        return Icons.wb_sunny_outlined;
       case ScanFilter.blackAndWhite:
         return Icons.contrast_rounded;
-      case ScanFilter.grayscale:
-        return Icons.filter_b_and_w_rounded;
     }
+  }
+}
+
+class _AdjustSliderRow extends StatelessWidget {
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+
+  const _AdjustSliderRow({
+    required this.label,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 78,
+          child: Text(
+            label,
+            style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12),
+          ),
+        ),
+        Expanded(
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            activeColor: const Color(0xFF22D3AA),
+            onChanged: onChanged,
+            onChangeEnd: onChangeEnd,
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -417,7 +471,7 @@ class _BottomToolBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? const Color(0xFF19B596) : Colors.white;
+    final color = active ? const Color(0xFF22D3AA) : const Color(0xFFE2E8F0);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
@@ -426,7 +480,7 @@ class _BottomToolBtn extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 22),
+            Icon(icon, color: color, size: 21),
             const SizedBox(height: 4),
             Text(
               label,

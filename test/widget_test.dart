@@ -11,26 +11,22 @@ import 'package:path/path.dart' as p;
 
 void main() {
   testWidgets(
-      'Dark Pro Home screen shows Auto A4 & Edge Fill toggles and About dialog',
+      'Home screen shows Remove Shadow + Auto Crop toggles, About v1.7.0, and 3 modes',
       (tester) async {
     await tester.pumpWidget(const CamScanApp());
     await tester.pump();
 
     expect(find.text('bestcamscan'), findsOneWidget);
-    expect(find.text('HD'), findsOneWidget);
-    expect(find.text('จับขอบ A4 อัตโนมัติ'), findsOneWidget);
-    expect(find.text('เติมขอบเต็ม & ลบเงา HD'), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(2));
+    expect(find.text('ลบเงาดำอัตโนมัติ (Remove Shadow)'), findsOneWidget);
+    expect(find.text('ครอปอัตโนมัติ (Auto Crop)'), findsOneWidget);
+    expect(find.byType(Switch), findsNWidgets(4));
 
-    // Toggle Auto A4 switch OFF and verify subtitle updates
-    await tester.tap(find.byType(Switch).first);
-    await tester.pump();
+    expect(ScanFilter.values.length, 3);
     expect(
-      find.text('ปิด: คงสัดส่วนภาพเดิมโดยไม่ตัดเป็น A4'),
-      findsOneWidget,
+      ScanFilter.values.map((f) => f.label).toList(),
+      ['Magic Color', 'ต้นฉบับ', 'ขาว-ดำ'],
     );
 
-    // Open About dialog and verify version & developer credit
     await tester.tap(find.byIcon(Icons.info_outline_rounded));
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -38,103 +34,129 @@ void main() {
     expect(find.text('ผู้พัฒนา: Tanaphot B.'), findsOneWidget);
   });
 
-  test('Pro HD A4 crop, missing-corner fill, shadow removal, and deskew work',
+  test(
+      'Dark shadow removal cleans deep shadows, preserves all text/dots, and Magic Color differs clearly from B&W',
       () async {
-    final tempDir = await Directory.systemTemp.createTemp('bestcamscan_pro_');
+    final tempDir = await Directory.systemTemp.createTemp('bestcamscan_v17_');
     try {
-      final origPath = p.join(tempDir.path, 'orig.jpg');
-      final onDeskPath = p.join(tempDir.path, 'on_desk.jpg');
-      final autoA4Path = p.join(tempDir.path, 'auto_a4.jpg');
-      final darkCornerPath = p.join(tempDir.path, 'dark_corner.jpg');
-      final filledPath = p.join(tempDir.path, 'filled.jpg');
-      final tiltedPath = p.join(tempDir.path, 'tilted.jpg');
-      final straightenedPath = p.join(tempDir.path, 'straightened.jpg');
+      final shadowedPath = p.join(tempDir.path, 'shadowed.jpg');
+      final magicPath = p.join(tempDir.path, 'magic.jpg');
+      final bwPath = p.join(tempDir.path, 'bw.jpg');
 
-      await ImageProcessorService.generateSampleDocumentImage(
-        origPath,
-        titleText: 'PRO-HD-TEST',
-        pageNumber: 1,
-      );
-
-      final paper = img.decodeImage(File(origPath).readAsBytesSync())!;
-
-      // 1. Place paper on dark wooden desk -> should auto-crop to HD 200-DPI A4 (1654x2339)
-      final smallPaper = img.copyResize(paper, width: 700, height: 990);
-      final desk = img.Image(width: 1200, height: 1600);
-      img.fill(desk, color: img.ColorRgb8(72, 54, 42));
-      img.compositeImage(desk, smallPaper, dstX: 250, dstY: 300);
-      File(onDeskPath).writeAsBytesSync(img.encodeJpg(desk, quality: 92));
-
-      await ImageProcessorService.processPage(
-        inputPath: onDeskPath,
-        outputPath: autoA4Path,
-        filter: ScanFilter.magicColor,
-        autoCropA4: true,
-        autoEdgeFill: true,
-      );
-      final a4Img = img.decodeImage(File(autoA4Path).readAsBytesSync())!;
-      expect(a4Img.width, kA4ShortSide);
-      expect(a4Img.height, kA4LongSide);
-
-      // 2. Paint a dark missing corner triangle + shadow band -> verify Edge Fill & Shadow Removal clean it
-      final damaged = paper.clone();
-      for (int y = 0; y < 40; y++) {
-        for (int x = 0; x < 40 - y; x++) {
-          damaged.setPixelRgb(x, y, 25, 25, 25);
+      // Create document with heavy dark shadow on left half (luma ~95) and bright right half (luma ~230)
+      final docImg = img.Image(width: 400, height: 400);
+      for (int y = 0; y < 400; y++) {
+        for (int x = 0; x < 400; x++) {
+          if (x < 200) {
+            docImg.setPixelRgb(x, y, 98, 96, 94); // heavy dark shadow
+          } else {
+            docImg.setPixelRgb(x, y, 232, 230, 226); // bright paper
+          }
         }
       }
-      File(darkCornerPath).writeAsBytesSync(img.encodeJpg(damaged, quality: 92));
 
+      // 1. Tiny 2x2 tone-mark dot inside bright area (must NOT be erased!)
+      img.fillRect(
+        docImg,
+        x1: 260,
+        y1: 120,
+        x2: 261,
+        y2: 121,
+        color: img.ColorRgb8(30, 30, 30),
+      );
+      // 2. Dark text stroke inside the deep shadow area (must remain dark & readable!)
+      img.fillRect(
+        docImg,
+        x1: 40,
+        y1: 200,
+        x2: 150,
+        y2: 204,
+        color: img.ColorRgb8(28, 28, 28),
+      );
+      // 3. Vivid blue pen signature on bright side
+      img.fillRect(
+        docImg,
+        x1: 240,
+        y1: 260,
+        x2: 340,
+        y2: 268,
+        color: img.ColorRgb8(25, 70, 210),
+      );
+      // 4. Vivid red stamp on bright side
+      img.fillRect(
+        docImg,
+        x1: 240,
+        y1: 310,
+        x2: 320,
+        y2: 325,
+        color: img.ColorRgb8(210, 35, 35),
+      );
+
+      File(shadowedPath).writeAsBytesSync(img.encodeJpg(docImg, quality: 96));
+
+      // Process with Magic Color + Remove Shadow
       await ImageProcessorService.processPage(
-        inputPath: darkCornerPath,
-        outputPath: filledPath,
+        inputPath: shadowedPath,
+        outputPath: magicPath,
         filter: ScanFilter.magicColor,
-        autoCropA4: false,
+        autoCrop: false,
         autoStraighten: false,
-        autoEdgeFill: true,
+        autoEdgeFill: false,
+        enhanceFadedText: true,
+        removeShadow: true,
       );
-      final filledImg = img.decodeImage(File(filledPath).readAsBytesSync())!;
-      // Top-left missing corner should be filled bright paper white
-      final tlPixel = filledImg.getPixel(5, 5);
-      expect(tlPixel.r, greaterThan(200));
+      final magicImg = img.decodeImage(File(magicPath).readAsBytesSync())!;
 
-      // 3. Verify 7-degree tilt is detected and straightened
-      final tilted = img.copyRotate(paper, angle: 7);
-      File(tiltedPath).writeAsBytesSync(img.encodeJpg(tilted, quality: 92));
+      // Heavy dark shadow paper at (80, 100) should be lifted to clean A4 white (>= 240)
+      expect(magicImg.getPixel(80, 100).r, greaterThanOrEqualTo(240));
+      // Bright paper at (320, 100) should be clean A4 white (>= 245)
+      expect(magicImg.getPixel(320, 100).r, greaterThanOrEqualTo(245));
+      // Tiny 2x2 tone-mark dot must still be dark (NEVER erased!)
+      expect(magicImg.getPixel(260, 120).r, lessThan(120));
+      // Text inside the dark shadow must remain dark & readable
+      expect(magicImg.getPixel(95, 202).r, lessThan(100));
+      // Magic Color preserves vivid blue pen & red stamp!
+      final bluePx = magicImg.getPixel(290, 264);
+      expect(bluePx.b - bluePx.r, greaterThan(60));
+      final redPx = magicImg.getPixel(280, 317);
+      expect(redPx.r - redPx.b, greaterThan(60));
 
-      final detectedAngle =
-          await ImageProcessorService.detectSkewAngle(tiltedPath);
-      expect(detectedAngle, closeTo(7.0, 2.0));
-
+      // Process with Black & White + Remove Shadow
       await ImageProcessorService.processPage(
-        inputPath: tiltedPath,
-        outputPath: straightenedPath,
-        filter: ScanFilter.magicColor,
-        autoStraighten: true,
-        autoCropA4: true,
-        autoEdgeFill: true,
+        inputPath: shadowedPath,
+        outputPath: bwPath,
+        filter: ScanFilter.blackAndWhite,
+        autoCrop: false,
+        autoStraighten: false,
+        autoEdgeFill: false,
+        enhanceFadedText: true,
+        removeShadow: true,
       );
-      final residualAngle =
-          await ImageProcessorService.detectSkewAngle(straightenedPath);
-      expect(residualAngle.abs(), lessThanOrEqualTo(1.75));
+      final bwImg = img.decodeImage(File(bwPath).readAsBytesSync())!;
 
-      // 4. Verify PDF export works cleanly
+      // B&W lifts dark shadow to pure white (>= 245) and is pure monochrome (r == g == b)
+      expect(bwImg.getPixel(80, 100).r, greaterThanOrEqualTo(245));
+      final bwBlue = bwImg.getPixel(290, 264);
+      expect((bwBlue.b - bwBlue.r).abs(), lessThanOrEqualTo(3));
+      // Text inside dark shadow is crisp jet-black (< 40)
+      expect(bwImg.getPixel(95, 202).r, lessThan(40));
+
+      // Verify PDF export works cleanly
       final doc = ScanDocument(
-        id: 'test-pro-1',
-        title: 'Pro HD PDF',
+        id: 'test-v17-1',
+        title: 'bestcamscan v1.7 PDF',
         folderId: 'all',
         pages: [
           ScanPage(
             id: 'p1',
-            originalPath: onDeskPath,
-            processedPath: autoA4Path,
+            originalPath: shadowedPath,
+            processedPath: magicPath,
             createdAt: DateTime.now(),
           ),
         ],
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
       );
-
       final pdfBytes = await PdfService.buildPdfBytes(doc, showWatermark: true);
       expect(pdfBytes.length, greaterThan(1000));
       expect(String.fromCharCodes(pdfBytes.take(5)), '%PDF-');

@@ -12,16 +12,20 @@ class DocumentDetailScreen extends StatefulWidget {
   final ScanDocument document;
   final StorageService storageService;
   final ValueChanged<ScanDocument> onDocumentUpdated;
-  final bool autoCropA4;
+  final bool autoCrop;
   final bool autoEdgeFill;
+  final bool enhanceFadedText;
+  final bool removeShadow;
 
   const DocumentDetailScreen({
     super.key,
     required this.document,
     required this.storageService,
     required this.onDocumentUpdated,
-    this.autoCropA4 = true,
+    this.autoCrop = true,
     this.autoEdgeFill = true,
+    this.enhanceFadedText = true,
+    this.removeShadow = true,
   });
 
   @override
@@ -96,8 +100,10 @@ class _DocumentDetailScreenState extends State<DocumentDetailScreen> {
       for (final path in paths) {
         final page = await widget.storageService.importPageFromFile(
           path,
-          autoCropA4: widget.autoCropA4,
+          autoCrop: widget.autoCrop,
           autoEdgeFill: widget.autoEdgeFill,
+          enhanceFadedText: widget.enhanceFadedText,
+          removeShadow: widget.removeShadow,
         );
         newPages.add(page);
       }

@@ -29,8 +29,10 @@ class _HomeScreenState extends State<HomeScreen> {
   String _selectedFolderId = 'all';
   String _searchQuery = '';
   bool _isGridView = false;
-  bool _autoCropA4 = true;
+  bool _autoCrop = true;
   bool _autoEdgeFill = true;
+  bool _enhanceFadedText = true;
+  bool _removeShadow = true;
   bool _isLoading = true;
   bool _isBusy = false;
 
@@ -52,8 +54,10 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _documents = meta.documents;
       _folders = meta.folders;
-      _autoCropA4 = meta.autoCropA4Enabled;
+      _autoCrop = meta.autoCropEnabled;
       _autoEdgeFill = meta.autoEdgeFillEnabled;
+      _enhanceFadedText = meta.enhanceFadedTextEnabled;
+      _removeShadow = meta.removeShadowEnabled;
       _isLoading = false;
     });
   }
@@ -63,19 +67,31 @@ class _HomeScreenState extends State<HomeScreen> {
       AppMetadata(
         documents: _documents,
         folders: _folders,
-        autoCropA4Enabled: _autoCropA4,
+        autoCropEnabled: _autoCrop,
         autoEdgeFillEnabled: _autoEdgeFill,
+        enhanceFadedTextEnabled: _enhanceFadedText,
+        removeShadowEnabled: _removeShadow,
       ),
     );
   }
 
-  void _toggleAutoCropA4(bool value) {
-    setState(() => _autoCropA4 = value);
+  void _toggleAutoCrop(bool value) {
+    setState(() => _autoCrop = value);
     _persist();
   }
 
   void _toggleAutoEdgeFill(bool value) {
     setState(() => _autoEdgeFill = value);
+    _persist();
+  }
+
+  void _toggleEnhanceFadedText(bool value) {
+    setState(() => _enhanceFadedText = value);
+    _persist();
+  }
+
+  void _toggleRemoveShadow(bool value) {
+    setState(() => _removeShadow = value);
     _persist();
   }
 
@@ -169,11 +185,11 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 6),
             const Text(
-              '• ความคมชัด HD 200 DPI + ลบเงา Flat-Field แบบเครื่องสแกน\n'
-              '• จับขอบกระดาษเป็นขนาด A4 อัตโนมัติ (เปิด/ปิดได้)\n'
-              '• เติมขอบและมุมแหว่งให้เต็มแผ่นอัตโนมัติ (เปิด/ปิดได้)\n'
-              '• จัดหน้าตรงอัตโนมัติ (Auto-Deskew) เมื่อถ่ายเอียง\n'
-              '• รวมหลายหน้า ส่งออก PDF และแปลงภาพเป็นข้อความ (OCR)',
+              '• ลบเงาดำอัตโนมัติ (เงามือ/เงามือถือ/แสงไม่เท่ากัน) โดยไม่ลบตัวหนังสือ\n'
+              '• โหมดแต่งภาพ 3 แบบชัดเจน: Magic Color (สีสด), ต้นฉบับ, ขาว-ดำ (คมเข้ม)\n'
+              '• ครอปขอบเอกสารอัตโนมัติตามแนวปกติ (เปิด/ปิดได้)\n'
+              '• เพิ่มความคมชัดตัวหนังสือที่จาง พร้อมพื้นกระดาษขาวสะอาดเหมือน A4\n'
+              '• เติมขอบเต็ม จัดหน้าตรง ส่งออก PDF และแปลง OCR',
               style: TextStyle(
                 fontSize: 12.5,
                 color: Color(0xFF94A3B8),
@@ -222,8 +238,10 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final path in paths) {
         final page = await _storage.importPageFromFile(
           path,
-          autoCropA4: _autoCropA4,
+          autoCrop: _autoCrop,
           autoEdgeFill: _autoEdgeFill,
+          enhanceFadedText: _enhanceFadedText,
+          removeShadow: _removeShadow,
         );
         pages.add(page);
       }
@@ -286,8 +304,10 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => DocumentDetailScreen(
           document: doc,
           storageService: _storage,
-          autoCropA4: _autoCropA4,
+          autoCrop: _autoCrop,
           autoEdgeFill: _autoEdgeFill,
+          enhanceFadedText: _enhanceFadedText,
+          removeShadow: _removeShadow,
           onDocumentUpdated: (updated) {
             setState(() {
               _documents = _documents
@@ -644,7 +664,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-              // Smart Scan Settings Panel (Auto A4 + Auto Edge Fill)
+              // Smart Scan Settings Panel (Auto Crop + Restore Faded Text + Edge Fill)
               SliverToBoxAdapter(
                 child: Container(
                   margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -656,13 +676,43 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Column(
                     children: [
                       _ProToggleTile(
+                        icon: Icons.wb_sunny_rounded,
+                        title: 'ลบเงาดำอัตโนมัติ (Remove Shadow)',
+                        subtitle: _removeShadow
+                            ? 'เปิด: ลบเงามือ เงามือถือ และเงาพับกระดาษโดยไม่ลบตัวหนังสือ'
+                            : 'ปิด: คงแสงเงาตามภาพถ่ายเดิม',
+                        value: _removeShadow,
+                        onChanged: _toggleRemoveShadow,
+                      ),
+                      const Divider(
+                        height: 1,
+                        indent: 14,
+                        endIndent: 14,
+                        color: Color(0xFF243247),
+                      ),
+                      _ProToggleTile(
                         icon: Icons.crop_free_rounded,
-                        title: 'จับขอบ A4 อัตโนมัติ',
-                        subtitle: _autoCropA4
-                            ? 'เปิด: จับขอบกระดาษ ดัดมุม และจัดเป็น HD A4'
-                            : 'ปิด: คงสัดส่วนภาพเดิมโดยไม่ตัดเป็น A4',
-                        value: _autoCropA4,
-                        onChanged: _toggleAutoCropA4,
+                        title: 'ครอปอัตโนมัติ (Auto Crop)',
+                        subtitle: _autoCrop
+                            ? 'เปิด: จับขอบและครอปเอกสารอัตโนมัติตามขนาดจริง'
+                            : 'ปิด: คงภาพเต็มเฟรมเดิมโดยไม่ครอปอัตโนมัติ',
+                        value: _autoCrop,
+                        onChanged: _toggleAutoCrop,
+                      ),
+                      const Divider(
+                        height: 1,
+                        indent: 14,
+                        endIndent: 14,
+                        color: Color(0xFF243247),
+                      ),
+                      _ProToggleTile(
+                        icon: Icons.font_download_rounded,
+                        title: 'เพิ่มความชัดตัวหนังสือที่จาง',
+                        subtitle: _enhanceFadedText
+                            ? 'เปิด: เพิ่มความคมเข้มตัวอักษรที่ไม่ชัดโดยไม่ลบเส้น'
+                            : 'ปิด: ไม่ปรับเสริมความเข้มตัวอักษรเพิ่มเติม',
+                        value: _enhanceFadedText,
+                        onChanged: _toggleEnhanceFadedText,
                       ),
                       const Divider(
                         height: 1,
@@ -672,9 +722,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       _ProToggleTile(
                         icon: Icons.auto_fix_normal_rounded,
-                        title: 'เติมขอบเต็ม & ลบเงา HD',
+                        title: 'เติมขอบเต็มอัตโนมัติ',
                         subtitle: _autoEdgeFill
-                            ? 'เปิด: เติมมุมแหว่ง ล้างขอบโต๊ะ และลบเงาอัตโนมัติ'
+                            ? 'เปิด: เติมมุมแหว่งและล้างขอบโต๊ะรอบกระดาษ'
                             : 'ปิด: ไม่เติมขอบกระดาษอัตโนมัติ',
                         value: _autoEdgeFill,
                         onChanged: _toggleAutoEdgeFill,
